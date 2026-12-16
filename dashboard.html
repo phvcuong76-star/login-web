@@ -1325,7 +1325,8 @@
     bottom: 20px;       /* 👈 Sửa từ top thành bottom để nằm sát mép dưới */
     left: 20px;         /* 👈 Khoảng cách cách mép trái (có thể chỉnh tùy ý, ví dụ 20px) */
     width: 260px;       /* 👈 Bạn có thể thu nhỏ chiều rộng lại nếu muốn gọn (ví dụ 260px) */
-    height: auto !important; /* 👈 Đổi thành auto để tự động ôm khít nội dung bên trong */
+    height: fit-content;  /* ôm khít nội dung, không bị giãn khi đồng thời có top và bottom */
+    max-height: calc(100vh - 20px);
     background: #ffffff;
     border: 1px solid #cbd5e1;
     box-shadow: 0 12px 35px rgba(0, 0, 0, 0.25);
@@ -1508,7 +1509,7 @@
                         </tr>
                     </tbody>
                 </table>
-                <a href="https://docs.google.com/spreadsheets/d/1xdWlwlK39FpfSgD9nQUZJ7dnuV43Xd7_iCI4msL7qdg/edit?gid=599962421#gid=599962421" target="_blank" class="btn-detail-link">Chi tiết</a>
+                <a href="https://docs.google.com/spreadsheets/d/1xdWlwlK39FpfSgD9nQUZJ7dnuV43Xd7_iCI4msL7qdg/edit?gid=599962421#gid=599962421" target="_blank" rel="noopener noreferrer" class="btn-detail-link">Chi tiết</a>
             </div>
         </div>
 
@@ -1541,7 +1542,7 @@
                         </tr>
                     </tbody>
                 </table>
-                <a href="https://docs.google.com/spreadsheets/d/1xdWlwlK39FpfSgD9nQUZJ7dnuV43Xd7_iCI4msL7qdg/edit?gid=599962421#gid=599962421" target="_blank" class="btn-detail-link">Chi tiết</a>
+                <a href="https://docs.google.com/spreadsheets/d/1xdWlwlK39FpfSgD9nQUZJ7dnuV43Xd7_iCI4msL7qdg/edit?gid=599962421#gid=599962421" target="_blank" rel="noopener noreferrer" class="btn-detail-link">Chi tiết</a>
             </div>
         </div>
 
@@ -2031,37 +2032,56 @@
             loadPhotosFromLocalStorage();
         });
 
-        function handleImageUpload(input) {
-            if (input.files && input.files.length > 0) {
-                const galleryContainer = document.getElementById('photoGalleryContainer');
-                let savedPhotos = JSON.parse(localStorage.getItem('dashboard_shared_photos') || '[]');
+        // Lưu ý: ảnh chỉ lưu trong localStorage của trình duyệt này (không chia sẻ giữa các máy).
+        function readPhotos() {
+            try { return JSON.parse(localStorage.getItem('dashboard_shared_photos') || '[]'); }
+            catch (e) { return []; }
+        }
 
-                Array.from(input.files).forEach(file => {
-                    const reader = new FileReader();
-                    reader.onload = function(e) {
-                        const base64Data = e.target.result;
-                        const now = new Date();
-                        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} ${now.getDate()}/${now.getMonth() + 1}`;
-                        
-                        const photoObj = {
-                            id: Date.now() + Math.random(),
-                            url: base64Data,
-                            time: timeStr
-                        };
-
-                        savedPhotos.unshift(photoObj); // Đưa ảnh mới lên đầu
-                        localStorage.setItem('dashboard_shared_photos', JSON.stringify(savedPhotos));
-                        renderPhotos(savedPhotos);
-                    };
-                    reader.readAsDataURL(file);
-                });
-                input.value = ''; // Reset input
+        function writePhotos(photos) {
+            try {
+                localStorage.setItem('dashboard_shared_photos', JSON.stringify(photos));
+                return true;
+            } catch (e) {
+                alert('Bộ nhớ trình duyệt đã đầy, không thể lưu thêm ảnh. Hãy xóa bớt ảnh cũ hoặc chọn ảnh nhỏ hơn.');
+                return false;
             }
         }
 
+        function handleImageUpload(input) {
+            if (!input.files || input.files.length === 0) return;
+            const files = Array.from(input.files).filter(f => f.type.startsWith('image/'));
+            input.value = ''; // Reset input
+
+            files.forEach(file => {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const now = new Date();
+                    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} ${now.getDate()}/${now.getMonth() + 1}`;
+                    // Đọc lại danh sách mỗi lần để nhiều ảnh tải cùng lúc không ghi đè nhau
+                    const savedPhotos = readPhotos();
+                    savedPhotos.unshift({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 8), url: e.target.result, time: timeStr });
+                    if (writePhotos(savedPhotos)) renderPhotos(savedPhotos);
+                };
+                reader.readAsDataURL(file);
+            });
+        }
+
         function loadPhotosFromLocalStorage() {
-            const savedPhotos = JSON.parse(localStorage.getItem('dashboard_shared_photos') || '[]');
-            renderPhotos(savedPhotos);
+            renderPhotos(readPhotos());
+        }
+
+        function openPhoto(url) {
+            try {
+                const arr = url.split(',');
+                const mime = arr[0].match(/:(.*?);/)[1];
+                const bstr = atob(arr[1]);
+                const u8 = new Uint8Array(bstr.length);
+                for (let i = 0; i < bstr.length; i++) u8[i] = bstr.charCodeAt(i);
+                window.open(URL.createObjectURL(new Blob([u8], { type: mime })), '_blank', 'noopener');
+            } catch (e) {
+                alert('Không thể mở ảnh này.');
+            }
         }
 
         function renderPhotos(photos) {
@@ -2075,22 +2095,35 @@
             }
 
             photos.forEach(photo => {
+                if (typeof photo.url !== 'string' || !photo.url.startsWith('data:image/')) return;
                 const div = document.createElement('div');
                 div.className = 'photo-item';
-                div.innerHTML = `
-                    <button class="photo-delete-btn" onclick="deletePhoto(${photo.id})" title="Xóa ảnh">×</button>
-                    <img src="${photo.url}" alt="Ảnh tải lên" onclick="window.open('${photo.url}', '_blank')" style="cursor: pointer;" title="Nhấp để xem lớn">
-                    <div class="photo-info">${escapeHtml(photo.time)}</div>
-                `;
+
+                const del = document.createElement('button');
+                del.className = 'photo-delete-btn';
+                del.title = 'Xóa ảnh';
+                del.textContent = '×';
+                del.addEventListener('click', () => deletePhoto(photo.id));
+
+                const img = document.createElement('img');
+                img.src = photo.url;
+                img.alt = 'Ảnh tải lên';
+                img.title = 'Nhấp để xem lớn';
+                img.style.cursor = 'pointer';
+                img.addEventListener('click', () => openPhoto(photo.url));
+
+                const info = document.createElement('div');
+                info.className = 'photo-info';
+                info.textContent = photo.time;
+
+                div.append(del, img, info);
                 container.appendChild(div);
             });
         }
 
         function deletePhoto(id) {
-            let savedPhotos = JSON.parse(localStorage.getItem('dashboard_shared_photos') || '[]');
-            savedPhotos = savedPhotos.filter(p => p.id !== id);
-            localStorage.setItem('dashboard_shared_photos', JSON.stringify(savedPhotos));
-            renderPhotos(savedPhotos);
+            const savedPhotos = readPhotos().filter(p => p.id !== id);
+            if (writePhotos(savedPhotos)) renderPhotos(savedPhotos);
         }
         // --- CÁC HÀM HỆ THỐNG HIỆN TẠI ---
         const API_URL = "https://script.google.com/macros/s/AKfycbxz-KILTv4mVPUg9fWHRD5nn44Bug0YPHr3_zijSyWvfZlGuQxW4GLhKQ8Kf4jTLfLT/exec";
@@ -2168,6 +2201,23 @@
             return '☀️';
         }
 
+        /* Chỉ cho phép link http(s), PDF dạng data:, hoặc đường dẫn nội bộ. Chặn javascript:, vbscript:, data:text/html... */
+        function safeUrl(url) {
+            if (!url) return '';
+            const u = String(url).trim();
+            if (/^data:application\/pdf/i.test(u)) return u;
+            if (/^[a-z][a-z0-9+.\-]*:/i.test(u) && !/^https?:/i.test(u)) return '#';
+            return u;
+        }
+
+        /* Thông tin xác thực gửi kèm mỗi lần ghi để phía Apps Script kiểm tra (cần xử lý thêm ở server) */
+        function authPayload() {
+            return {
+                username: localStorage.getItem('username') || '',
+                token: localStorage.getItem('authToken') || ''
+            };
+        }
+
         function escapeHtml(str) {
             if (str === null || str === undefined) return '';
             return String(str)
@@ -2190,10 +2240,9 @@
                 typeLabel = "📄 Trang quy trình nội bộ";
             }
 
-            const safeUrl = url.replace(/'/g, "\\'");
             return `
                 <div class="doc-popover-wrapper">
-                    <span class="view-link" onclick="openDocument('${safeUrl}')">Xem</span>
+                    <span class="view-link" data-url="${escapeHtml(url)}" onclick="openDocument(this.dataset.url)">Xem</span>
                     <div class="doc-popover">
                         <div class="doc-popover-title">${escapeHtml(previewTitle)}</div>
                         <div class="doc-popover-body">
@@ -2233,7 +2282,7 @@
                             </tr>
                         </tbody>
                     </table>
-                    <a href="${DETAIL_SPREADSHEET_URL}" target="_blank" class="btn-detail-link">Chi tiết</a>
+                    <a href="${DETAIL_SPREADSHEET_URL}" target="_blank" rel="noopener noreferrer" class="btn-detail-link">Chi tiết</a>
                 `;
                 footerEl.innerHTML = `
                     <button class="btn-update" style="margin-top:0;" onclick="if(checkAdminPermission()) { closeOrgChartModal(); openCompanyEditModal(); }">✏️ Cập nhật số lượng</button>
@@ -2265,7 +2314,7 @@
                             </tr>
                         </tbody>
                     </table>
-                    <a href="${DETAIL_SPREADSHEET_URL}" target="_blank" class="btn-detail-link">Chi tiết</a>
+                    <a href="${DETAIL_SPREADSHEET_URL}" target="_blank" rel="noopener noreferrer" class="btn-detail-link">Chi tiết</a>
                 `;
                 footerEl.innerHTML = `
                     <button class="btn-update" style="margin-top:0;" onclick="if(checkAdminPermission()) { closeOrgChartModal(); openQaEditModal(); }">✏️ Cập nhật số lượng</button>
@@ -2388,6 +2437,8 @@
 
         function openDocument(url) {
             if (!url || url === '#') return;
+            url = safeUrl(url);
+            if (!url || url === '#') return;
             if (url.startsWith('data:application/pdf')) {
                 try {
                     const arr = url.split(',');
@@ -2400,7 +2451,7 @@
                     }
                     const blob = new Blob([u8arr], { type: mime });
                     const blobUrl = URL.createObjectURL(blob);
-                    window.open(blobUrl, '_blank');
+                    window.open(blobUrl, '_blank', 'noopener');
                 } catch (e) {
                     alert("Không thể mở file PDF này. File có thể bị hỏng!");
                 }
@@ -2412,7 +2463,7 @@
             if (isInternalPage) {
                 window.location.href = url;
             } else {
-                window.open(url, '_blank');
+                window.open(url, '_blank', 'noopener,noreferrer');
             }
         }
 
@@ -2448,26 +2499,39 @@
                 renderQaTeam(globalData.qaTeam);
                 renderCompanyTeam(globalData.companyTeam);
 
-                await fetch(API_URL, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        action: 'updateSheet',
-                        sheetName: sheetName,
-                        data: data
-                    })
+                const payload = JSON.stringify({
+                    action: 'updateSheet',
+                    sheetName: sheetName,
+                    data: data,
+                    auth: authPayload()
                 });
 
-                alert("Đã gửi dữ liệu thành công! Đang đồng bộ...");
+                let confirmed = true;
+                try {
+                    // Không đặt Content-Type để tránh preflight; Apps Script vẫn đọc được body
+                    const res = await fetch(API_URL, { method: 'POST', body: payload });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    let result = null;
+                    try { result = await res.json(); } catch (_) { /* server không trả JSON */ }
+                    if (result && (result.status === 'error' || result.error)) {
+                        throw new Error(result.message || result.error || 'Server từ chối yêu cầu');
+                    }
+                } catch (err) {
+                    if (!(err instanceof TypeError)) throw err;   // lỗi do server báo -> báo cho người dùng
+                    // Lỗi mạng/CORS: thử gửi kiểu cũ, không đọc được phản hồi
+                    confirmed = false;
+                    await fetch(API_URL, { method: 'POST', mode: 'no-cors', body: payload });
+                }
+
+                alert(confirmed ? "Đã lưu dữ liệu thành công! Đang đồng bộ..." : "Đã gửi dữ liệu (chưa xác nhận được phản hồi từ máy chủ). Đang đồng bộ...");
                 if (callbackClose) callbackClose();
 
                 setTimeout(() => { 
                     loadAllDataFromGoogleSheet(); 
-                }, 3000);
+                }, confirmed ? 500 : 3000);
 
             } catch (e) {
-                alert("Có lỗi xảy ra khi lưu dữ liệu lên Google Sheets!");
+                alert("Có lỗi xảy ra khi lưu dữ liệu lên Google Sheets!" + (e && e.message ? "\n" + e.message : ""));
                 console.error(e);
             } finally {
                 if (btn) {
@@ -2537,10 +2601,15 @@
             if (!API_URL) return;
 
             const notice = document.getElementById('loading-notice');
-            if (notice) notice.style.display = 'block';
+            if (notice) {
+                if (!notice.dataset.defaultText) notice.dataset.defaultText = notice.textContent;
+                notice.textContent = notice.dataset.defaultText;
+                notice.style.display = 'block';
+            }
 
             try {
                 const response = await fetch(API_URL);
+                if (!response.ok) throw new Error('HTTP ' + response.status);
                 const data = await response.json();
 
                 if (data.reports && data.reports.length > 0) globalData.reports = data.reports;
@@ -2586,9 +2655,13 @@
                 renderQaTeam(globalData.qaTeam);
             } catch (error) {
                 console.error("Lỗi khi tải dữ liệu từ Google Sheets:", error);
-            } finally {
-                if (notice) notice.style.display = 'none';
+                if (notice) {
+                    notice.textContent = '⚠️ Không tải được dữ liệu mới, đang hiển thị dữ liệu mặc định. Vui lòng tải lại trang.';
+                    setTimeout(() => { notice.style.display = 'none'; }, 6000);
+                }
+                return;
             }
+            if (notice) notice.style.display = 'none';
         }
 
         function renderReports(data) {
@@ -2619,7 +2692,7 @@
                     `;
                 } else {
                     wrapper.innerHTML = `
-                        <a href="${escapeHtml(item.link)}" target="_blank" class="${cardClass}">
+                        <a href="${escapeHtml(safeUrl(item.link))}" target="_blank" rel="noopener noreferrer" class="${cardClass}">
                             <div class="link-card-main" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
                             ${authorText ? `<div class="link-card-sub">${escapeHtml(authorText)}</div>` : ''}
                         </a>
@@ -2892,6 +2965,7 @@
                     method: 'POST',
                     body: JSON.stringify({
                         action: 'uploadPdf',
+                        auth: authPayload(),
                         fileName: file.name,
                         mimeType: file.type,
                         fileData: base64Data
@@ -3121,6 +3195,7 @@
                 placeHolder: "🔍 Tìm kiếm báo cáo, quy trình...",
                 data: {
                     src: async () => getAllSearchableData(),
+                    cache: false, // luôn lấy dữ liệu mới nhất sau khi đồng bộ từ Google Sheet
                     key: ["title"]
                 },
                 resultsList: {
@@ -3161,6 +3236,7 @@
                 placeHolder: "🔍 Tìm kiếm nhanh...",
                 data: {
                     src: async () => getAllSearchableData(),
+                    cache: false, // luôn lấy dữ liệu mới nhất sau khi đồng bộ từ Google Sheet
                     key: ["title"]
                 },
                 resultsList: {
@@ -3236,11 +3312,11 @@
             }
         }
 
-        window.onload = function() {
-            initWeatherAndDate();
+        window.addEventListener('load', function() {
+            // initWeatherAndDate() đã được gọi ở DOMContentLoaded
+            initAutoComplete();            // dữ liệu tìm kiếm được lấy lúc người dùng gõ nên không cần chờ
             loadAllDataFromGoogleSheet();
-            setTimeout(initAutoComplete, 800);
-        };
+        });
         // 👇 HÀM TOGGLE BANNER
     function toggleBanner(bannerId, btnElement) {
         const banner = document.getElementById(bannerId);
@@ -3312,59 +3388,6 @@
     });
     </script>
 
-    <script>
-    // 🎮 KÉO THẢ & ẨN/HIỆN POPUP GAME
-    (function initMiniGamePopup() {
-        const popup = document.getElementById('qaMiniGamePopup');
-        const header = document.getElementById('qaMiniGameHeader');
-        const iframe = document.getElementById('qaGameIframe');
-        if (!popup || !header) return;
-
-        const hideUntil = localStorage.getItem('qa_minigame_hide_until');
-        if (!hideUntil || Date.now() > parseInt(hideUntil, 10)) {
-            popup.style.display = 'flex';
-        }
-
-        let isDragging = false, offsetX = 0, offsetY = 0;
-
-        header.addEventListener('mousedown', (e) => {
-            if (e.target.classList.contains('mini-game-close-x')) return;
-            isDragging = true;
-            const rect = popup.getBoundingClientRect();
-            popup.style.left = rect.left + 'px';
-            popup.style.top = rect.top + 'px';
-            offsetX = e.clientX - rect.left;
-            offsetY = e.clientY - rect.top;
-            if (iframe) iframe.style.pointerEvents = 'none';
-            e.preventDefault();
-        });
-
-        document.addEventListener('mousemove', (e) => {
-            if (!isDragging) return;
-            let x = Math.max(0, Math.min(e.clientX - offsetX, window.innerWidth - popup.offsetWidth));
-            let y = Math.max(0, Math.min(e.clientY - offsetY, window.innerHeight - popup.offsetHeight));
-            popup.style.left = x + 'px';
-            popup.style.top = y + 'px';
-        });
-
-        document.addEventListener('mouseup', () => {
-            if (isDragging) {
-                isDragging = false;
-                if (iframe) iframe.style.pointerEvents = 'auto';
-            }
-        });
-    })();
-
-    function closeMiniGame() {
-        const popup = document.getElementById('qaMiniGamePopup');
-        const checkbox = document.getElementById('hideGame7Days');
-        if (checkbox && checkbox.checked) {
-            const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-            localStorage.setItem('qa_minigame_hide_until', (Date.now() + sevenDaysMs).toString());
-        }
-        if (popup) popup.style.display = 'none';
-    }
-</script>
     
 <!-- 🎮 NHÚNG MINI GAME TỪ FILE GAME.HTML -->
     <div class="mini-game-popup" id="qaMiniGamePopup" style="display: none;">
@@ -3372,22 +3395,21 @@
             <span>🎮 Play & Relax - QA Zone</span>
             <button class="mini-game-close-x" onclick="closeMiniGame()" title="Đóng">✕</button>
         </div>
-        <iframe id="qaGameIframe" src="game.html" style="width: 100%; height: 175px; border: none; display: block;" scrolling="no"></iframe>
-    </div>
+        <iframe id="qaGameIframe" src="game.html" loading="lazy" style="width: 100%; height: 175px; border: none; display: block;" scrolling="no"></iframe>
     </div>
     
     <!-- NHÚNG FILE BANNER THỨ HAI (NẰM PHÍA TRÊN) -->
     <div class="floating-banner-wrapper-top" id="floatingBannerTop">
         <div class="banner-drag-handle" title="Giữ chuột để kéo di chuyển"></div>
         <button class="btn-close-banner-top" onclick="toggleBanner('floatingBannerTop', this)" title="Thu gọn / Mở rộng">◀</button>
-        <iframe src="banner2.html" style="width: 100%; height: 100%; border: none; border-radius: 16px;" scrolling="no"></iframe>
+        <iframe src="banner2.html" loading="lazy" style="width: 100%; height: 100%; border: none; border-radius: 16px;" scrolling="no"></iframe>
     </div>
 
     <!-- NHÚNG FILE BANNER LƠ LỬNG -->
     <div class="floating-banner-wrapper" id="floatingBanner">
         <div class="banner-drag-handle" title="Giữ chuột để kéo di chuyển"></div>
         <button class="btn-close-banner" onclick="toggleBanner('floatingBanner', this)" title="Thu gọn / Mở rộng">◀</button>
-        <iframe src="banner.html" style="width: 100%; height: 100%; border: none; border-radius: 16px;" scrolling="no"></iframe>
+        <iframe src="banner.html" loading="lazy" style="width: 100%; height: 100%; border: none; border-radius: 16px;" scrolling="no"></iframe>
     </div>
 
     <script>
@@ -3407,6 +3429,9 @@
             if (e.target.classList.contains('mini-game-close-x')) return;
             isDragging = true;
             const rect = popup.getBoundingClientRect();
+            // Bỏ bottom/right của CSS, nếu không hộp sẽ bị kéo giãn xuống đáy cửa sổ (gây khoảng trắng)
+            popup.style.bottom = 'auto';
+            popup.style.right = 'auto';
             popup.style.left = rect.left + 'px';
             popup.style.top = rect.top + 'px';
             offsetX = e.clientX - rect.left;
@@ -3429,6 +3454,16 @@
                 if (iframe) iframe.style.pointerEvents = 'auto';
             }
         });
+    });
+
+    // Giữ hộp game nằm trong màn hình khi thu nhỏ/đổi kích thước cửa sổ
+    window.addEventListener('resize', function() {
+        const popup = document.getElementById('qaMiniGamePopup');
+        if (!popup || popup.style.top === '' || popup.style.display === 'none') return;
+        const x = Math.max(0, Math.min(popup.offsetLeft, window.innerWidth - popup.offsetWidth));
+        const y = Math.max(0, Math.min(popup.offsetTop, window.innerHeight - popup.offsetHeight));
+        popup.style.left = x + 'px';
+        popup.style.top = y + 'px';
     });
 
     function closeMiniGame() {
