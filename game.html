@@ -22,7 +22,6 @@
             width: 100%;
             height: 175px;
             border: none;
-            background: linear-gradient(180deg, #38bdf8 0%, #bae6fd 85%, #4ade80 85%, #166534 100%);
             display: block;
             cursor: pointer;
         }
@@ -43,18 +42,22 @@
         let items = [];
         let clouds = [{ x: 20, y: 35 }, { x: 170, y: 50 }];
 
+        // Đổi toạ độ màn hình -> toạ độ canvas (canvas bị CSS co giãn theo độ rộng khung)
+        function toCanvasX(clientX) {
+            const rect = canvas.getBoundingClientRect();
+            return (clientX - rect.left) * (canvas.width / rect.width);
+        }
+
         canvas.addEventListener('mousemove', (e) => {
             if (gameState !== 'PLAYING') return;
-            const rect = canvas.getBoundingClientRect();
-            const mouseX = e.clientX - rect.left;
+            const mouseX = toCanvasX(e.clientX);
             player.x = Math.max(5, Math.min(mouseX - player.w / 2, canvas.width - player.w - 5));
         });
 
         canvas.addEventListener('touchmove', (e) => {
             if (gameState !== 'PLAYING') return;
             e.preventDefault();
-            const rect = canvas.getBoundingClientRect();
-            const touchX = e.touches[0].clientX - rect.left;
+            const touchX = toCanvasX(e.touches[0].clientX);
             player.x = Math.max(5, Math.min(touchX - player.w / 2, canvas.width - player.w - 5));
         }, { passive: false });
 
@@ -68,8 +71,11 @@
             }
         });
 
+        let lastTime = performance.now();
+        let dt = 1; // hệ số thời gian: 1 = một khung hình ở 60fps
+
         function spawnItem() {
-            if (Math.random() < 0.03 + level * 0.005) {
+            if (Math.random() < (0.03 + level * 0.005) * dt) {
                 const isBomb = Math.random() < 0.25;
                 items.push({
                     x: Math.random() * (canvas.width - 30) + 5,
@@ -91,7 +97,11 @@
             ctx.fillText(text, x, y);
         }
 
-        function drawScene() {
+        function drawScene(now) {
+            now = now || performance.now();
+            dt = Math.min((now - lastTime) / (1000 / 60), 3); // chặn tối đa 3 để không "nhảy" sau khi tab bị ẩn
+            lastTime = now;
+
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
             ctx.fillStyle = '#4da6ff';
@@ -105,7 +115,7 @@
             clouds.forEach(c => {
                 ctx.fillRect(c.x, c.y, 36, 10);
                 ctx.fillRect(c.x + 8, c.y - 6, 20, 8);
-                c.x += 0.2;
+                c.x += 0.2 * dt;
                 if (c.x > canvas.width) c.x = -40;
             });
 
@@ -146,7 +156,7 @@
                 spawnItem();
                 for (let i = items.length - 1; i >= 0; i--) {
                     let it = items[i];
-                    it.y += it.speed;
+                    it.y += it.speed * dt;
 
                     ctx.font = '20px sans-serif';
                     const icon = it.type === 'BOMB' ? '🐞' : (it.type === 'CHEST' ? '🧰' : '🎁');
