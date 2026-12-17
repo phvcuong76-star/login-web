@@ -873,11 +873,41 @@
 
         .edit-row-insp {
             display: grid;
-            grid-template-columns: 2fr 1.2fr 2fr auto 40px;
+            grid-template-columns: 2fr 1.2fr 3.2fr 40px;
             gap: 8px;
             margin-bottom: 10px;
-            align-items: center;
+            align-items: start;
         }
+        /* Nhiều link tài liệu cho mỗi dòng */
+        .insp-links { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+        .insp-links-list { display: flex; flex-direction: column; gap: 6px; }
+        .insp-link-line { display: flex; gap: 6px; align-items: center; }
+        .insp-link-line input.link-input { flex: 1; min-width: 0; width: auto; }
+        .btn-remove-link {
+            background: #fff;
+            color: #94a3b8;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            width: 28px;
+            height: 34px;
+            cursor: pointer;
+            font-weight: bold;
+            flex-shrink: 0;
+        }
+        .btn-remove-link:hover { background: #fee2e2; color: #dc2626; border-color: #fca5a5; }
+        .btn-add-link {
+            align-self: flex-start;
+            background: #f8fafc;
+            color: #2563eb;
+            border: 1px dashed #93c5fd;
+            border-radius: 6px;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-add-link:hover { background: #eff6ff; }
+        .multi-links { display: flex; flex-wrap: wrap; gap: 4px 8px; justify-content: center; }
 
         .edit-row-report {
             display: grid;
@@ -1117,6 +1147,10 @@
             .edit-row input, .edit-row-insp input, .edit-row-report input, .edit-row-audit input, .edit-row-sop input, .edit-row-qa input, .edit-row-company input { width: 100%; }
             .btn-delete-row { width: 100%; margin-top: 5px; }
             .btn-pdf-upload { width: 100%; padding: 8px; }
+            .insp-link-line { flex-wrap: wrap; }
+            .insp-link-line input.link-input { flex: 1 1 100%; }
+            .insp-link-line .btn-pdf-upload { width: auto; flex: 1; }
+            .btn-remove-link { width: 40px; }
             .org-popover { width: 290px; }
             .report-popover { width: 260px; }
             .doc-popover { width: 220px; }
@@ -2228,7 +2262,24 @@
                 .replace(/'/g, "&#039;");
         }
 
-        function createViewLinkWithPopover(url, previewTitle, previewInfo) {
+        /* Một ô có thể chứa nhiều link: ngăn cách bằng xuống dòng (hoặc " | " nếu nhập tay trong Google Sheet) */
+        function parseLinks(value) {
+            if (!value || value === '#') return [];
+            return String(value)
+                .split(/\r?\n|\s\|\s/)
+                .map(v => v.trim())
+                .filter(v => v && v !== '#');
+        }
+
+        /* 1 link -> nút "Xem"; nhiều link -> "Xem 1", "Xem 2", ... */
+        function createViewLinksCell(linkValue, previewTitle, previewInfo) {
+            const links = parseLinks(linkValue);
+            if (links.length <= 1) return createViewLinkWithPopover(links[0] || '', previewTitle, previewInfo);
+            const buttons = links.map((u, i) => createViewLinkWithPopover(u, previewTitle + ' (' + (i + 1) + '/' + links.length + ')', previewInfo, 'Xem ' + (i + 1))).join('');
+            return `<div class="multi-links">${buttons}</div>`;
+        }
+
+        function createViewLinkWithPopover(url, previewTitle, previewInfo, label = 'Xem') {
             if (!url || url === '#') return `<span class="cell-subtext">-</span>`;
             
             let typeLabel = "🔗 Liên kết tài liệu";
@@ -2242,7 +2293,7 @@
 
             return `
                 <div class="doc-popover-wrapper">
-                    <span class="view-link" data-url="${escapeHtml(url)}" onclick="openDocument(this.dataset.url)">Xem</span>
+                    <span class="view-link" data-url="${escapeHtml(url)}" onclick="openDocument(this.dataset.url)">${escapeHtml(label)}</span>
                     <div class="doc-popover">
                         <div class="doc-popover-title">${escapeHtml(previewTitle)}</div>
                         <div class="doc-popover-body">
@@ -2907,7 +2958,7 @@
                         </div>
                     `;
                 } else {
-                    linkCell = createViewLinkWithPopover(item.link, `🔍 ${item.name}`, item.note);
+                    linkCell = createViewLinksCell(item.link, `🔍 ${item.name}`, item.note);
                 }
 
                 tr.innerHTML = `
@@ -2924,14 +2975,41 @@
             const rowDiv = document.createElement('div');
             rowDiv.className = 'edit-row-insp';
             rowDiv.innerHTML = `
-                <input type="text" placeholder="Tên Hướng Dẫn" value="${escapeHtml(name)}">
-                <input type="text" placeholder="Ghi chú" value="${escapeHtml(note)}">
-                <input type="text" class="link-input" placeholder="Link hoặc chọn PDF" value="${escapeHtml(link)}">
+                <input type="text" class="insp-name" placeholder="Tên Hướng Dẫn" value="${escapeHtml(name)}">
+                <input type="text" class="insp-note" placeholder="Ghi chú" value="${escapeHtml(note)}">
+                <div class="insp-links">
+                    <div class="insp-links-list"></div>
+                    <button type="button" class="btn-add-link" onclick="addInspLinkLine(this.parentElement.querySelector('.insp-links-list'))">+ Thêm link tài liệu</button>
+                </div>
+                <button type="button" class="btn-delete-row" title="Xóa cả dòng" onclick="this.parentElement.remove()">✕</button>
+            `;
+            const list = rowDiv.querySelector('.insp-links-list');
+            const links = parseLinks(link);
+            (links.length ? links : ['']).forEach(l => addInspLinkLine(list, l));
+            container.appendChild(rowDiv);
+        }
+
+        /* Thêm một ô nhập link (kèm nút Tải PDF) vào một dòng */
+        function addInspLinkLine(list, value = '') {
+            const line = document.createElement('div');
+            line.className = 'insp-link-line';
+            line.innerHTML = `
+                <input type="text" class="link-input" placeholder="Link hoặc chọn PDF" value="${escapeHtml(value)}">
                 <input type="file" class="pdf-file-input" accept="application/pdf" style="display: none;" onchange="handlePdfUpload(this)">
                 <button type="button" class="btn-pdf-upload" onclick="triggerFileInput(this)">📄 Tải PDF</button>
-                <button class="btn-delete-row" onclick="this.parentElement.remove()">✕</button>
+                <button type="button" class="btn-remove-link" title="Xóa link này" onclick="removeInspLinkLine(this)">✕</button>
             `;
-            container.appendChild(rowDiv);
+            list.appendChild(line);
+        }
+
+        function removeInspLinkLine(btn) {
+            const line = btn.parentElement;
+            const list = line.parentElement;
+            if (list.children.length <= 1) {
+                line.querySelector('.link-input').value = '';   // dòng link cuối cùng: chỉ xóa nội dung
+            } else {
+                line.remove();
+            }
         }
 
         function triggerFileInput(btn) {
@@ -3011,10 +3089,13 @@
             const newData = [];
 
             editRows.forEach((row) => {
-                const inputs = row.querySelectorAll('input');
-                const name = inputs[0].value.trim();
-                const note = inputs[1].value.trim();
-                const link = inputs[2].value.trim() || '#';
+                const name = row.querySelector('.insp-name').value.trim();
+                const note = row.querySelector('.insp-note').value.trim();
+                const links = Array.from(row.querySelectorAll('.link-input'))
+                    .map(input => input.value.trim())
+                    .filter(v => v && v !== '#');
+                // Nhiều link được lưu chung 1 ô, ngăn cách bằng xuống dòng
+                const link = links.length ? links.join('\n') : '#';
                 if (name) newData.push({ name, note, link });
             });
 
@@ -3178,11 +3259,16 @@
 
             (globalData.insp || []).forEach(i => {
                 if (i.name) {
-                    items.push({
-                        title: i.name,
-                        category: "Tài liệu Audit",
-                        link: i.link
-                    });
+                    const links = parseLinks(i.link);
+                    if (links.length <= 1) {
+                        items.push({ title: i.name, category: "Tài liệu Audit", link: links[0] || '#' });
+                    } else {
+                        links.forEach((l, k) => items.push({
+                            title: `${i.name} (link ${k + 1})`,
+                            category: "Tài liệu Audit",
+                            link: l
+                        }));
+                    }
                 }
             });
 
