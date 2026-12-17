@@ -865,7 +865,7 @@
 
         .edit-row {
             display: grid;
-            grid-template-columns: 2fr 1.5fr 2fr 40px;
+            grid-template-columns: 28px 2fr 1.5fr 2fr 40px;
             gap: 8px;
             margin-bottom: 10px;
             align-items: center;
@@ -873,7 +873,7 @@
 
         .edit-row-insp {
             display: grid;
-            grid-template-columns: 2fr 1.2fr 3.2fr 40px;
+            grid-template-columns: 28px 2fr 1.2fr 3.2fr 40px;
             gap: 8px;
             margin-bottom: 10px;
             align-items: start;
@@ -909,10 +909,27 @@
         }
         .btn-add-link:hover { background: #eff6ff; }
         .multi-links { display: flex; flex-wrap: wrap; gap: 4px 8px; justify-content: center; }
+        /* Nút chuyển dòng lên/xuống */
+        .row-move { display: flex; flex-direction: column; gap: 2px; }
+        .btn-move {
+            width: 28px;
+            height: 16px;
+            padding: 0;
+            font-size: 9px;
+            line-height: 1;
+            background: #f8fafc;
+            color: #475569;
+            border: 1px solid #e2e8f0;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .btn-move:hover:not(:disabled) { background: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
+        .btn-move:disabled { opacity: 0.3; cursor: default; }
+        div.row-moved { background: #eff6ff; outline: 2px solid #93c5fd; outline-offset: 3px; border-radius: 6px; }
 
         .edit-row-report {
             display: grid;
-            grid-template-columns: 2fr 1.5fr 2fr 40px;
+            grid-template-columns: 28px 2fr 1.5fr 2fr 40px;
             gap: 8px;
             margin-bottom: 10px;
             align-items: center;
@@ -920,7 +937,7 @@
 
         .edit-row-sop {
             display: grid;
-            grid-template-columns: 1.5fr 1.5fr 2fr auto 35px;
+            grid-template-columns: 28px 1.5fr 1.5fr 2fr auto 35px;
             gap: 6px;
             margin-bottom: 10px;
             align-items: center;
@@ -928,7 +945,7 @@
 
         .edit-row-audit {
             display: grid;
-            grid-template-columns: 1.5fr 1fr 1.5fr 1.2fr 2fr auto 35px;
+            grid-template-columns: 28px 1.5fr 1fr 1.5fr 1.2fr 2fr auto 35px;
             gap: 6px;
             margin-bottom: 10px;
             align-items: center;
@@ -1153,6 +1170,8 @@
             .insp-link-line input.link-label { flex: 1 1 100%; width: auto; }
             .insp-link-line .btn-pdf-upload { width: auto; flex: 1; }
             .btn-remove-link { width: 40px; }
+            .row-move { flex-direction: row; }
+            .btn-move { flex: 1; height: 30px; font-size: 12px; }
             .org-popover { width: 290px; }
             .report-popover { width: 260px; }
             .doc-popover { width: 220px; }
@@ -2549,12 +2568,14 @@
             const rowDiv = document.createElement('div');
             rowDiv.className = 'edit-row';
             rowDiv.innerHTML = `
+                ${ROW_MOVE_HTML}
                 <input type="text" placeholder="Tên Tài Liệu" value="${escapeHtml(name)}">
                 <input type="text" placeholder="Ghi chú" value="${escapeHtml(note)}">
                 <input type="text" placeholder="Link (URL)" value="${escapeHtml(link)}">
-                <button class="btn-delete-row" onclick="this.parentElement.remove()">✕</button>
+                <button class="btn-delete-row" onclick="deleteRow(this)">✕</button>
             `;
             container.appendChild(rowDiv);
+            refreshMoveButtons(container);
         }
 
         async function saveToGoogleSheet(sheetName, data, callbackClose, btnId) {
@@ -2788,12 +2809,14 @@
             const rowDiv = document.createElement('div');
             rowDiv.className = 'edit-row-report';
             rowDiv.innerHTML = `
+                ${ROW_MOVE_HTML}
                 <input type="text" placeholder="Tên Báo Cáo" value="${escapeHtml(title)}">
                 <input type="text" placeholder="Người nhập" value="${escapeHtml(author)}">
                 <input type="text" placeholder="Link (URL)" value="${escapeHtml(link)}">
-                <button class="btn-delete-row" onclick="this.parentElement.remove()">✕</button>
+                <button class="btn-delete-row" onclick="deleteRow(this)">✕</button>
             `;
             container.appendChild(rowDiv);
+            refreshMoveButtons(container);
         }
 
         function openReportEditModal() {
@@ -2883,14 +2906,16 @@
             const rowDiv = document.createElement('div');
             rowDiv.className = 'edit-row-sop';
             rowDiv.innerHTML = `
+                ${ROW_MOVE_HTML}
                 <input type="text" placeholder="Ngày tháng" value="${escapeHtml(date)}">
                 <input type="text" placeholder="Nội dung" value="${escapeHtml(factory)}">
                 <input type="text" class="link-input" placeholder="Link hoặc PDF Checklist" value="${escapeHtml(checklistLink)}">
                 <input type="file" class="pdf-file-input" accept="application/pdf" style="display: none;" onchange="handlePdfUpload(this)">
                 <button type="button" class="btn-pdf-upload" onclick="triggerFileInput(this)">📄 PDF</button>
-                <button class="btn-delete-row" onclick="this.parentElement.remove()">✕</button>
+                <button class="btn-delete-row" onclick="deleteRow(this)">✕</button>
             `;
             container.appendChild(rowDiv);
+            refreshMoveButtons(container);
         }
 
         function saveSopTable() {
@@ -3001,18 +3026,61 @@
             const rowDiv = document.createElement('div');
             rowDiv.className = 'edit-row-insp';
             rowDiv.innerHTML = `
+                ${ROW_MOVE_HTML}
                 <input type="text" class="insp-name" placeholder="Tên Hướng Dẫn" value="${escapeHtml(name)}">
                 <input type="text" class="insp-note" placeholder="Ghi chú" value="${escapeHtml(note)}">
                 <div class="insp-links">
                     <div class="insp-links-list"></div>
                     <button type="button" class="btn-add-link" onclick="addInspLinkLine(this.parentElement.querySelector('.insp-links-list'))">+ Thêm link tài liệu</button>
                 </div>
-                <button type="button" class="btn-delete-row" title="Xóa cả dòng" onclick="this.parentElement.remove()">✕</button>
+                <button type="button" class="btn-delete-row" title="Xóa cả dòng" onclick="deleteRow(this)">✕</button>
             `;
             const list = rowDiv.querySelector('.insp-links-list');
             const items = parseLinkItems(link);
             (items.length ? items : [{ label: '', url: '' }]).forEach(it => addInspLinkLine(list, it.url, it.label));
             container.appendChild(rowDiv);
+            refreshMoveButtons(container);
+        }
+
+        /* ===== Nút chuyển dòng lên/xuống dùng chung cho các hộp chỉnh sửa ===== */
+        const ROW_MOVE_HTML = `<div class="row-move">
+                    <button type="button" class="btn-move" title="Chuyển lên" onclick="moveRow(this, -1)">▲</button>
+                    <button type="button" class="btn-move" title="Chuyển xuống" onclick="moveRow(this, 1)">▼</button>
+                </div>`;
+
+        /* Chuyển dòng lên (-1) hoặc xuống (+1); thứ tự này được lưu khi bấm "Lưu thay đổi" */
+        function moveRow(btn, dir) {
+            const box = btn.closest('.row-move');
+            const row = box && box.parentElement;
+            if (!row) return;
+            const container = row.parentElement;
+            if (dir < 0 && row.previousElementSibling) {
+                container.insertBefore(row, row.previousElementSibling);
+            } else if (dir > 0 && row.nextElementSibling) {
+                container.insertBefore(row.nextElementSibling, row);
+            }
+            refreshMoveButtons(container);
+            row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            row.classList.add('row-moved');
+            setTimeout(() => row.classList.remove('row-moved'), 800);
+        }
+
+        function deleteRow(btn) {
+            const row = btn.parentElement;
+            const container = row.parentElement;
+            row.remove();
+            refreshMoveButtons(container);
+        }
+
+        /* Vô hiệu hóa ▲ ở dòng đầu và ▼ ở dòng cuối */
+        function refreshMoveButtons(container) {
+            if (!container) return;
+            const rows = Array.from(container.children).filter(r => r.querySelector(':scope > .row-move'));
+            rows.forEach((row, i) => {
+                const btns = row.querySelectorAll(':scope > .row-move .btn-move');
+                if (btns[0]) btns[0].disabled = (i === 0);
+                if (btns[1]) btns[1].disabled = (i === rows.length - 1);
+            });
         }
 
         /* Thêm một ô nhập link (kèm nút Tải PDF) vào một dòng */
@@ -3233,6 +3301,7 @@
             const rowDiv = document.createElement('div');
             rowDiv.className = 'edit-row-audit';
             rowDiv.innerHTML = `
+                ${ROW_MOVE_HTML}
                 <input type="text" placeholder="Khách hàng" value="${escapeHtml(customer)}">
                 <input type="text" placeholder="Ngày" value="${escapeHtml(date)}">
                 <input type="text" placeholder="Loại" value="${escapeHtml(type)}">
@@ -3240,9 +3309,10 @@
                 <input type="text" class="link-input" placeholder="Link hoặc upload PDF" value="${escapeHtml(docLink)}">
                 <input type="file" class="pdf-file-input" accept="application/pdf" style="display: none;" onchange="handlePdfUpload(this)">
                 <button type="button" class="btn-pdf-upload" onclick="triggerFileInput(this)">📄 PDF</button>
-                <button class="btn-delete-row" onclick="this.parentElement.remove()">✕</button>
+                <button class="btn-delete-row" onclick="deleteRow(this)">✕</button>
             `;
             container.appendChild(rowDiv);
+            refreshMoveButtons(container);
         }
 
         function saveAuditTable() {
