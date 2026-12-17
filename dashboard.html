@@ -660,6 +660,14 @@
             display: inline-block;
         }
 
+        /* Nhóm nút "Thông tin và nhân sự": các nút tự giãn để mỗi hàng lấp đầy chiều rộng, không còn khoảng trống bên phải */
+        .org-btn-group { display: flex; gap: 12px; flex-wrap: wrap; }
+        .org-btn-group > .btn-org,
+        .org-btn-group > .org-btn-wrapper { flex: 1 1 auto; }
+        .org-btn-group > .org-btn-wrapper { display: flex; }
+        .org-btn-group > .org-btn-wrapper > .btn-org { flex: 1; }
+        .org-btn-group .btn-org { justify-content: center; white-space: nowrap; }
+
         .org-popover {
             visibility: hidden;
             opacity: 0;
@@ -1537,7 +1545,7 @@
 <!-- KHỐI 3: THÔNG TIN VÀ NHÂN SỰ -->
 <div class="card-box" style="margin-top: 20px;">
     <h3 style="margin-top: 0; margin-bottom: 20px; color: #333; font-size: 18px;">👥 Thông tin và nhân sự</h3>
-    <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+    <div class="org-btn-group">
         
         <!-- Nút 1: Công ty Hai Vina -->
         <div class="org-btn-wrapper">
