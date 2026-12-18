@@ -9,7 +9,14 @@
     <script>
         (function() {
             const isLoggedIn = localStorage.getItem('isLoggedIn');
-            if (!isLoggedIn || isLoggedIn !== 'true') {
+            const expires = parseInt(localStorage.getItem('authExpires') || '0', 10);
+            if (expires && Date.now() > expires) {
+                // Thẻ đăng nhập đã hết hạn -> xóa phiên và quay về trang đăng nhập
+                ['isLoggedIn', 'username', 'userRole', 'authToken', 'authExpires', 'dashboard_data_cache_v1']
+                    .forEach(k => localStorage.removeItem(k));
+                alert('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại!');
+                window.location.replace("index.html");
+            } else if (!isLoggedIn || isLoggedIn !== 'true') {
                 alert('Vui lòng đăng nhập để truy cập trang này!');
                 window.location.replace("index.html");
             }
@@ -2200,15 +2207,15 @@
         const DETAIL_SPREADSHEET_URL = "https://docs.google.com/spreadsheets/d/1xdWlwlK39FpfSgD9nQUZJ7dnuV43Xd7_iCI4msL7qdg/edit?gid=599962421#gid=599962421";
 
         /* HÀM KIỂM TRA TÀI KHOẢN KHÁCH */
+        /* Vai trò do máy chủ cấp lúc đăng nhập. Đây chỉ để hiển thị giao diện;
+           quyền thật được máy chủ (Apps Script) kiểm tra lại ở mọi thao tác. */
         function isGuestAccount() {
-            const username = localStorage.getItem('username');
-            return (!username || username === 'guest' || username.toLowerCase().includes('khach'));
+            return localStorage.getItem('userRole') !== 'ADMIN';
         }
 
         /* HÀM KIỂM TRA QUYỀN ADMIN */
         function checkAdminPermission() {
-            const username = localStorage.getItem('username');
-            if (username === 'guest' || !username || username.toLowerCase().includes('khach')) {
+            if (isGuestAccount()) {
                 alert('chỉ cấp quyền admin');
                 return false;
             }
@@ -2217,9 +2224,22 @@
 
         /* HÀM XỬ LÝ ĐĂNG XUẤT */
         function handleLogout() {
-            localStorage.removeItem('isLoggedIn');
-            localStorage.removeItem('username');
-            localStorage.removeItem(DATA_CACHE_KEY);
+            clearSession();
+            window.location.replace("index.html");
+        }
+
+        function clearSession() {
+            ['isLoggedIn', 'username', 'userRole', 'authToken', 'authExpires', DATA_CACHE_KEY]
+                .forEach(k => localStorage.removeItem(k));
+        }
+
+        /* Máy chủ báo thẻ đăng nhập không hợp lệ / hết hạn -> quay về trang đăng nhập */
+        let reloginInProgress = false;
+        function forceRelogin() {
+            if (reloginInProgress) return;
+            reloginInProgress = true;
+            clearSession();
+            alert('Phiên đăng nhập đã hết hạn hoặc không hợp lệ, vui lòng đăng nhập lại!');
             window.location.replace("index.html");
         }
 
@@ -2627,6 +2647,7 @@
                     if (!res.ok) throw new Error('HTTP ' + res.status);
                     let result = null;
                     try { result = await res.json(); } catch (_) { /* server không trả JSON */ }
+                    if (result && result.code === 'unauthorized') { forceRelogin(); return; }
                     if (result && (result.status === 'error' || result.error)) {
                         throw new Error(result.message || result.error || 'Server từ chối yêu cầu');
                     }
@@ -2715,7 +2736,9 @@
         const DATA_CACHE_KEY = 'dashboard_data_cache_v1';
         // Chỉ xin các sheet mà trang này dùng (Apps Script mới sẽ trả nhanh hơn; Apps Script cũ bỏ qua tham số và trả tất cả)
         const DATA_SHEETS = ['reports', 'sop', 'proc', 'insp', 'audit', 'company_headcount', 'qa_headcount'];
-        const DATA_URL = API_URL + '?sheets=' + DATA_SHEETS.join(',');
+        function buildDataUrl() {
+            return API_URL + '?sheets=' + DATA_SHEETS.join(',') + '&token=' + encodeURIComponent(localStorage.getItem('authToken') || '');
+        }
         let lastRawDataText = '';      // nội dung dữ liệu đang hiển thị (để bỏ qua nếu không có gì thay đổi)
 
         function applyServerData(data) {
@@ -2799,10 +2822,15 @@
 
             // 2) Tải dữ liệu mới ngầm từ Google Sheet
             try {
-                const response = await fetch(DATA_URL);
+                const response = await fetch(buildDataUrl());
                 if (!response.ok) throw new Error('HTTP ' + response.status);
                 const text = await response.text();
                 const data = JSON.parse(text);
+
+                if (data && data.status === 'error') {          // máy chủ từ chối (chưa đăng nhập / hết hạn...)
+                    if (data.code === 'unauthorized') { forceRelogin(); return; }
+                    throw new Error(data.message || 'Máy chủ báo lỗi');
+                }
 
                 if (text !== lastRawDataText) {          // chỉ vẽ lại khi dữ liệu thực sự thay đổi
                     applyServerData(data);
@@ -3203,6 +3231,7 @@
                 })
                 .then(res => res.json())
                 .then(data => {
+                    if (data.code === 'unauthorized') { forceRelogin(); return; }
                     if (data.status === 'success') {
                         linkInput.value = data.fileUrl;
                         alert('Tải file lên Google Drive thành công!');
