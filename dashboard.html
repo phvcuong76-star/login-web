@@ -16,9 +16,16 @@
         })();
     </script>
 
+    <!-- ⚡ KẾT NỐI SỚM tới các máy chủ sẽ dùng, giúp tải nhanh hơn -->
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net">
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com">
+    <link rel="preconnect" href="https://lh3.googleusercontent.com">
+
     <!-- 🔍 THƯ VIỆN AUTOCOMPLETE.JS (CDN CSS & JS) -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tarekraafat/autocomplete.js@10.2.7/dist/css/autoComplete.02.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/@tarekraafat/autocomplete.js@10.2.7/dist/autoComplete.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/@tarekraafat/autocomplete.js@10.2.7/dist/autoComplete.min.js"></script>
     
     <!-- 📌 BỘ ICON FONTAWESOME -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -1513,7 +1520,7 @@
         </div>
 
         <!-- DÒNG THÔNG BÁO TẢI DỮ LIỆU -->
-        <div id="loading-notice">
+        <div id="loading-notice" style="display: none;">
             ⏳ Đang tải dữ liệu, xin chờ một lát...
         </div>
 
@@ -2212,6 +2219,7 @@
         function handleLogout() {
             localStorage.removeItem('isLoggedIn');
             localStorage.removeItem('username');
+            localStorage.removeItem(DATA_CACHE_KEY);
             window.location.replace("index.html");
         }
 
@@ -2703,71 +2711,111 @@
             `;
         }
 
+        /* ===== TẢI DỮ LIỆU: hiện ngay dữ liệu đã lưu lần trước, rồi cập nhật ngầm từ Google Sheet ===== */
+        const DATA_CACHE_KEY = 'dashboard_data_cache_v1';
+        // Chỉ xin các sheet mà trang này dùng (Apps Script mới sẽ trả nhanh hơn; Apps Script cũ bỏ qua tham số và trả tất cả)
+        const DATA_SHEETS = ['reports', 'sop', 'proc', 'insp', 'audit', 'company_headcount', 'qa_headcount'];
+        const DATA_URL = API_URL + '?sheets=' + DATA_SHEETS.join(',');
+        let lastRawDataText = '';      // nội dung dữ liệu đang hiển thị (để bỏ qua nếu không có gì thay đổi)
+
+        function applyServerData(data) {
+            if (data.reports && data.reports.length > 0) globalData.reports = data.reports;
+            if (data.sop && data.sop.length > 0) globalData.sop = data.sop;
+            if (data.proc && data.proc.length > 0) globalData.proc = data.proc;
+            if (data.insp && data.insp.length > 0) globalData.insp = data.insp;
+            if (data.audit && data.audit.length > 0) globalData.audit = data.audit;
+
+            const rawCompanyData = data.company_headcount || data.companyTeam;
+            if (rawCompanyData) {
+                const rawCompany = Array.isArray(rawCompanyData) ? rawCompanyData[0] : rawCompanyData;
+                if (rawCompany) {
+                    globalData.companyTeam = {
+                        office: rawCompany["Văn phòng"] || rawCompany.office || rawCompany[0] || '0',
+                        worker: rawCompany["Công nhân"] || rawCompany.worker || rawCompany[1] || '0',
+                        qc: rawCompany["QC kiểm hàng"] || rawCompany.qc || rawCompany[2] || '0',
+                        korean: rawCompany["Quản lý Hàn Quốc"] || rawCompany.korean || rawCompany[3] || '0'
+                    };
+                }
+            }
+            
+            const rawQaData = data.qa_headcount || data.qaTeam;
+            if (rawQaData) {
+                const rawQa = Array.isArray(rawQaData) ? rawQaData[0] : rawQaData;
+                if (rawQa) {
+                    globalData.qaTeam = {
+                        total: rawQa["Tổng số QA"] || rawQa.total || rawQa[0] || '0',
+                        leader: rawQa["QA leader"] || rawQa.leader || rawQa[1] || '0',
+                        officer: rawQa["QA Officer"] || rawQa.officer || rawQa[2] || '0',
+                        inline: rawQa["Inline QA"] || rawQa.inline || rawQa[3] || '0',
+                        prefinal: rawQa["Pre-final QA"] || rawQa.prefinal || rawQa[4] || '0',
+                        giacong: rawQa["QA gia công"] || rawQa.giacong || rawQa.gia_cong || rawQa[5] || '0'
+                    };
+                }
+            }
+
+            renderReports(globalData.reports);
+            renderSop(globalData.sop);
+            renderProc(globalData.proc);
+            renderInsp(globalData.insp);
+            renderAudit(globalData.audit);
+            renderCompanyTeam(globalData.companyTeam);
+            renderQaTeam(globalData.qaTeam);
+        }
+
+        function readDataCache() {
+            try { return localStorage.getItem(DATA_CACHE_KEY) || ''; } catch (e) { return ''; }
+        }
+
+        function writeDataCache(text) {
+            try { localStorage.setItem(DATA_CACHE_KEY, text); } catch (e) { /* bộ nhớ đầy: bỏ qua, trang vẫn hoạt động bình thường */ }
+        }
+
         async function loadAllDataFromGoogleSheet() {
             if (!API_URL) return;
 
             const notice = document.getElementById('loading-notice');
-            if (notice) {
-                if (!notice.dataset.defaultText) notice.dataset.defaultText = notice.textContent;
-                notice.textContent = notice.dataset.defaultText;
+            if (notice && !notice.dataset.defaultText) notice.dataset.defaultText = notice.textContent;
+            const showNotice = (text, hideAfterMs) => {
+                if (!notice) return;
+                notice.textContent = text;
                 notice.style.display = 'block';
+                if (hideAfterMs) setTimeout(() => { notice.style.display = 'none'; }, hideAfterMs);
+            };
+
+            // 1) Hiện NGAY dữ liệu lần trước (nếu có) để không phải chờ máy chủ
+            if (!lastRawDataText) {
+                const cachedText = readDataCache();
+                if (cachedText) {
+                    try {
+                        applyServerData(JSON.parse(cachedText));
+                        lastRawDataText = cachedText;
+                    } catch (e) {
+                        console.warn('Dữ liệu lưu tạm bị lỗi, bỏ qua:', e);
+                    }
+                }
             }
+            const hasDataOnScreen = !!lastRawDataText;
+            if (!hasDataOnScreen) showNotice(notice ? notice.dataset.defaultText : '');
 
+            // 2) Tải dữ liệu mới ngầm từ Google Sheet
             try {
-                const response = await fetch(API_URL);
+                const response = await fetch(DATA_URL);
                 if (!response.ok) throw new Error('HTTP ' + response.status);
-                const data = await response.json();
+                const text = await response.text();
+                const data = JSON.parse(text);
 
-                if (data.reports && data.reports.length > 0) globalData.reports = data.reports;
-                if (data.sop && data.sop.length > 0) globalData.sop = data.sop;
-                if (data.proc && data.proc.length > 0) globalData.proc = data.proc;
-                if (data.insp && data.insp.length > 0) globalData.insp = data.insp;
-                if (data.audit && data.audit.length > 0) globalData.audit = data.audit;
-
-                const rawCompanyData = data.company_headcount || data.companyTeam;
-                if (rawCompanyData) {
-                    const rawCompany = Array.isArray(rawCompanyData) ? rawCompanyData[0] : rawCompanyData;
-                    if (rawCompany) {
-                        globalData.companyTeam = {
-                            office: rawCompany["Văn phòng"] || rawCompany.office || rawCompany[0] || '0',
-                            worker: rawCompany["Công nhân"] || rawCompany.worker || rawCompany[1] || '0',
-                            qc: rawCompany["QC kiểm hàng"] || rawCompany.qc || rawCompany[2] || '0',
-                            korean: rawCompany["Quản lý Hàn Quốc"] || rawCompany.korean || rawCompany[3] || '0'
-                        };
-                    }
+                if (text !== lastRawDataText) {          // chỉ vẽ lại khi dữ liệu thực sự thay đổi
+                    applyServerData(data);
+                    lastRawDataText = text;
+                    writeDataCache(text);
                 }
-                
-                const rawQaData = data.qa_headcount || data.qaTeam;
-                if (rawQaData) {
-                    const rawQa = Array.isArray(rawQaData) ? rawQaData[0] : rawQaData;
-                    if (rawQa) {
-                        globalData.qaTeam = {
-                            total: rawQa["Tổng số QA"] || rawQa.total || rawQa[0] || '0',
-                            leader: rawQa["QA leader"] || rawQa.leader || rawQa[1] || '0',
-                            officer: rawQa["QA Officer"] || rawQa.officer || rawQa[2] || '0',
-                            inline: rawQa["Inline QA"] || rawQa.inline || rawQa[3] || '0',
-                            prefinal: rawQa["Pre-final QA"] || rawQa.prefinal || rawQa[4] || '0',
-                            giacong: rawQa["QA gia công"] || rawQa.giacong || rawQa.gia_cong || rawQa[5] || '0'
-                        };
-                    }
-                }
-
-                renderReports(globalData.reports);
-                renderSop(globalData.sop);
-                renderProc(globalData.proc);
-                renderInsp(globalData.insp);
-                renderAudit(globalData.audit);
-                renderCompanyTeam(globalData.companyTeam);
-                renderQaTeam(globalData.qaTeam);
+                if (notice) notice.style.display = 'none';
             } catch (error) {
                 console.error("Lỗi khi tải dữ liệu từ Google Sheets:", error);
-                if (notice) {
-                    notice.textContent = '⚠️ Không tải được dữ liệu mới, đang hiển thị dữ liệu mặc định. Vui lòng tải lại trang.';
-                    setTimeout(() => { notice.style.display = 'none'; }, 6000);
-                }
-                return;
+                showNotice(hasDataOnScreen
+                    ? '⚠️ Không kết nối được máy chủ, đang hiển thị dữ liệu đã lưu lần trước.'
+                    : '⚠️ Không tải được dữ liệu mới, đang hiển thị dữ liệu mặc định. Vui lòng tải lại trang.', 6000);
             }
-            if (notice) notice.style.display = 'none';
         }
 
         function renderReports(data) {
@@ -3389,6 +3437,11 @@
         }
 
         function initAutoComplete() {
+            // Nếu thư viện tìm kiếm (CDN) chưa tải được thì bỏ qua, không để ảnh hưởng các phần khác của trang
+            if (typeof autoComplete !== 'function') {
+                console.warn('Thư viện tìm kiếm chưa tải được, tạm tắt ô tìm kiếm.');
+                return;
+            }
             const config = {
                 selector: "#autoComplete",
                 placeHolder: "🔍 Tìm kiếm báo cáo, quy trình...",
@@ -3511,11 +3564,10 @@
             }
         }
 
-        window.addEventListener('load', function() {
-            // initWeatherAndDate() đã được gọi ở DOMContentLoaded
-            initAutoComplete();            // dữ liệu tìm kiếm được lấy lúc người dùng gõ nên không cần chờ
-            loadAllDataFromGoogleSheet();
-        });
+        // Bắt đầu tải dữ liệu NGAY (không chờ ảnh, video, iframe tải xong như sự kiện "load" trước đây)
+        loadAllDataFromGoogleSheet();
+        // Thư viện tìm kiếm nạp kiểu "defer" nên sẽ sẵn sàng trước DOMContentLoaded
+        document.addEventListener('DOMContentLoaded', initAutoComplete);
         // 👇 HÀM TOGGLE BANNER
     function toggleBanner(bannerId, btnElement) {
         const banner = document.getElementById(bannerId);
