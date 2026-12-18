@@ -65,6 +65,7 @@
             margin-top: 5px;
         }
         .btn-login:hover { background-color: #0088a8; }
+        .btn-login:disabled { background-color: #7fbfd0; cursor: wait; }
         .remember-me {
             text-align: left;
             margin-top: 15px;
@@ -97,30 +98,80 @@
 </div>
 
 <script>
-    function handleLogin(e) {
+    // Địa chỉ Apps Script (cùng địa chỉ với dashboard.html)
+    const API_URL = "https://script.google.com/macros/s/AKfycbxz-KILTv4mVPUg9fWHRD5nn44Bug0YPHr3_zijSyWvfZlGuQxW4GLhKQ8Kf4jTLfLT/exec";
+
+    const usernameInput = document.getElementById('username');
+    const passwordInput = document.getElementById('password');
+
+    // "Ghi nhớ tài khoản": điền sẵn tên đăng nhập lần trước
+    (function restoreRememberedUser() {
+        try {
+            const saved = localStorage.getItem('rememberedUser');
+            if (saved) {
+                usernameInput.value = saved;
+                document.getElementById('remember').checked = true;
+                passwordInput.focus();
+            }
+        } catch (e) { /* bỏ qua */ }
+    })();
+
+    function showError(message) {
+        document.getElementById('errorText').textContent = message;
+        document.getElementById('errorBlock').style.display = 'flex';
+    }
+
+    // Việc kiểm tra tên đăng nhập / mật khẩu được thực hiện ở máy chủ (Apps Script).
+    // Trang này KHÔNG còn chứa bất kỳ mật khẩu nào.
+    async function handleLogin(e) {
         e.preventDefault();
-        const u = document.getElementById('username').value.trim();
-        const p = document.getElementById('password').value.trim();
-        
-        // 1. Tài khoản ADMIN (Toàn quyền)
-        if (u === "pcl" && p === "qa123") { //
-            localStorage.setItem('isLoggedIn', 'true'); //[cite: 6]
-            localStorage.setItem('username', u); //[cite: 6]
-            localStorage.setItem('userRole', 'ADMIN'); // 👈 Lưu thêm vai trò ADMIN
-            
-            window.location.href = "dashboard.html"; //[cite: 6]
-        } 
-        // 2. BỔ SUNG: Tài khoản KHÁCH (Chỉ được sửa Quy trình)
-        else if (u === "khach" && p === "123456") { // 👈 Đổi username/password khách tùy ý bạn
-            localStorage.setItem('isLoggedIn', 'true');
-            localStorage.setItem('username', u);
-            localStorage.setItem('userRole', 'PROCEDURE_ONLY'); // 👈 Cờ nhận diện tài khoản Khách
-            
-            window.location.href = "dashboard.html";
-        } 
-        // Trường hợp nhập sai
-        else {
-            document.getElementById('errorBlock').style.display = 'flex'; //[cite: 6]
+        const u = usernameInput.value.trim();
+        const p = passwordInput.value.trim();
+        const btn = document.querySelector('.btn-login');
+        const originalText = btn.textContent;
+
+        document.getElementById('errorBlock').style.display = 'none';
+        btn.disabled = true;
+        btn.textContent = 'Đang đăng nhập...';
+
+        try {
+            const res = await fetch(API_URL, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'login', username: u, password: p })
+            });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const result = await res.json();
+
+            if (result.status === 'success') {
+                // Xóa dữ liệu lưu tạm của phiên trước (tránh tài khoản khách nhìn thấy dữ liệu của admin)
+                localStorage.removeItem('dashboard_data_cache_v1');
+
+                localStorage.setItem('isLoggedIn', 'true');
+                localStorage.setItem('username', result.username);
+                localStorage.setItem('userRole', result.role);
+                localStorage.setItem('authToken', result.token);
+                localStorage.setItem('authExpires', String(result.expires));
+
+                if (document.getElementById('remember').checked) {
+                    localStorage.setItem('rememberedUser', result.username);
+                } else {
+                    localStorage.removeItem('rememberedUser');
+                }
+
+                window.location.href = "dashboard.html";
+                return;
+            }
+
+            showError(result.message || 'Thông tin đăng nhập không chính xác.');
+            passwordInput.value = '';
+            passwordInput.focus();
+        } catch (err) {
+            console.error('Lỗi đăng nhập:', err);
+            showError('Không kết nối được máy chủ. Vui lòng kiểm tra mạng và thử lại.');
+        } finally {
+            btn.disabled = false;
+            btn.textContent = originalText;
         }
+        return false;
     }
 </script>
