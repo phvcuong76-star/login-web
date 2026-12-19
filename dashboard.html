@@ -342,6 +342,22 @@
             font-weight: 600;
             color: #1e293b;
         }
+        .search-item-note {
+            display: block;
+            font-size: 12px;
+            font-weight: 400;
+            color: #64748b;
+            margin-top: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .autoComplete_wrapper mark, .search-item-title mark {
+            background: #fde68a;
+            color: inherit;
+            padding: 0 1px;
+            border-radius: 2px;
+        }
         .search-item-category {
             font-size: 11px;
             padding: 2px 8px;
@@ -3450,45 +3466,172 @@
         }
 
         /* 🔍 CẤU HÌNH TỔNG HỢP DỮ LIỆU & KHỞI TẠO AUTOCOMPLETE.JS */
+        /* ================= TÌM KIẾM ================= */
+
+        /* Bỏ dấu tiếng Việt + chữ thường, giữ nguyên độ dài chuỗi để tô sáng đúng chỗ */
+        function foldChar(ch) {
+            const c = ch.toLowerCase();
+            if (c === 'đ') return 'd';
+            return c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        }
+        function foldText(str) {
+            return Array.from(String(str == null ? '' : str)).map(foldChar).join('');
+        }
+
+        /* Mỗi mục tìm kiếm: title (hiển thị), note (dòng phụ), category, link, và searchText (chuỗi đã bỏ dấu để so khớp) */
+        function makeSearchItem(title, note, category, link) {
+            title = String(title || '').trim();
+            note = String(note || '').trim();
+            return {
+                title: title,
+                note: note,
+                category: category,
+                link: link,
+                titleFolded: foldText(title),
+                searchText: foldText(title + ' ' + note + ' ' + category)
+            };
+        }
+
         function getAllSearchableData() {
             const items = [];
 
             (globalData.reports || []).forEach(r => {
-                if (r.title) {
-                    items.push({
-                        title: r.title,
-                        category: "Báo cáo",
-                        link: r.link
-                    });
-                }
+                if (r.title) items.push(makeSearchItem(r.title, r.author, "Báo cáo", r.link));
             });
 
             (globalData.proc || []).forEach(p => {
-                if (p.name) {
-                    items.push({
-                        title: p.name,
-                        category: "Quy trình",
-                        link: p.link
-                    });
-                }
+                if (p.name) items.push(makeSearchItem(p.name, p.note, "Quy trình", p.link));
             });
 
             (globalData.insp || []).forEach(i => {
-                if (i.name) {
-                    const linkItems = parseLinkItems(i.link);
-                    if (linkItems.length <= 1) {
-                        items.push({ title: i.name, category: "Tài liệu Audit", link: linkItems[0] ? linkItems[0].url : '#' });
-                    } else {
-                        linkItems.forEach((it, k) => items.push({
-                            title: `${i.name} (${it.label || 'link ' + (k + 1)})`,
-                            category: "Tài liệu Audit",
-                            link: it.url
-                        }));
-                    }
+                if (!i.name) return;
+                const linkItems = parseLinkItems(i.link);
+                if (linkItems.length <= 1) {
+                    items.push(makeSearchItem(i.name, i.note, "Tài liệu Audit", linkItems[0] ? linkItems[0].url : '#'));
+                } else {
+                    linkItems.forEach((it, k) => items.push(
+                        makeSearchItem(`${i.name} (${it.label || 'link ' + (k + 1)})`, i.note, "Tài liệu Audit", it.url)
+                    ));
                 }
             });
 
+            (globalData.sop || []).forEach(x => {
+                const title = x.factory || x.content;
+                if (title) items.push(makeSearchItem(title, formatDate(x.date), "Lịch SOP", x.checklistLink));
+            });
+
+            (globalData.audit || []).forEach(a => {
+                if (!a.customer) return;
+                const note = [a.type, a.factory, formatDate(a.date)].filter(Boolean).join(' · ');
+                items.push(makeSearchItem(a.customer, note, "Lịch Audit", parseLinks(a.docLink)[0] || '#'));
+            });
+
             return items;
+        }
+
+        /* Tìm theo từng từ: mục nào chứa ĐỦ các từ đã gõ (không phân biệt hoa thường, không cần gõ dấu, không cần đúng thứ tự) */
+        let lastSearchTokens = [];
+        function searchEngine(query, record) {
+            const tokens = foldText(query).split(/\s+/).filter(Boolean);
+            lastSearchTokens = tokens;
+            if (!tokens.length) return false;
+            return tokens.every(t => record.indexOf(t) !== -1) ? record : false;
+        }
+
+        /* Xếp kết quả: tên bắt đầu bằng cụm đã gõ -> tên chứa cụm đã gõ -> tên chứa đủ các từ -> khớp ở ghi chú */
+        function rankMatches(list) {
+            const phrase = lastSearchTokens.join(' ');
+            return list
+                .map((m, idx) => {
+                    const t = m.value.titleFolded;
+                    let score = 3;
+                    if (t.startsWith(phrase)) score = 0;
+                    else if (t.includes(phrase)) score = 1;
+                    else if (lastSearchTokens.every(tok => t.includes(tok))) score = 2;
+                    return { m: m, idx: idx, score: score };
+                })
+                .sort((a, b) => a.score - b.score || a.idx - b.idx)
+                .map(x => x.m);
+        }
+
+        /* Tô sáng các từ đã gõ trong tên (cả khi người dùng gõ không dấu) */
+        function highlightTitle(title) {
+            const folded = foldText(title);
+            if (folded.length !== title.length || !lastSearchTokens.length) return escapeHtml(title);
+            const marked = new Array(title.length).fill(false);
+            lastSearchTokens.forEach(tok => {
+                let from = 0, at;
+                while ((at = folded.indexOf(tok, from)) !== -1) {
+                    for (let k = at; k < at + tok.length; k++) marked[k] = true;
+                    from = at + tok.length;
+                }
+            });
+            let html = '', buf = '', inMark = false;
+            const flush = () => {
+                if (!buf) return;
+                html += inMark ? '<mark>' + escapeHtml(buf) + '</mark>' : escapeHtml(buf);
+                buf = '';
+            };
+            for (let k = 0; k < title.length; k++) {
+                if (marked[k] !== inMark) { flush(); inMark = marked[k]; }
+                buf += title[k];
+            }
+            flush();
+            return html;
+        }
+
+        /* Chọn một kết quả: mở tài liệu, hoặc báo rõ vì sao không mở được */
+        function openSearchResult(sel) {
+            if (!sel.link || sel.link === '#') {
+                alert(isGuestAccount() && sel.category !== 'Quy trình' ? 'Báo cáo nội bộ' : 'Mục này chưa có link tài liệu.');
+                return;
+            }
+            openDocument(sel.link);
+        }
+
+        function buildSearchConfig(selector, placeholder, maxResults) {
+            return {
+                selector: selector,
+                placeHolder: placeholder,
+                data: {
+                    src: async () => getAllSearchableData(),
+                    cache: false,              // luôn lấy dữ liệu mới nhất sau khi đồng bộ từ Google Sheet
+                    keys: ["searchText"],      // thư viện bản 10.x dùng "keys" (số nhiều); trước đây viết "key" nên bị bỏ qua
+                    filter: rankMatches
+                },
+                searchEngine: searchEngine,
+                resultsList: {
+                    element: (list, data) => {
+                        if (data.results.length === 0) {
+                            list.innerHTML = `<li class="autoComplete_result"><span class="search-item-title" style="color: #94a3b8;">Không tìm thấy kết quả phù hợp</span></li>`;
+                        }
+                    },
+                    noResults: true,
+                    maxResults: maxResults,
+                    tabSelect: true
+                },
+                resultItem: {
+                    class: "autoComplete_result",       // để áp dụng đúng giao diện đã thiết kế (tên bên trái, nhãn loại bên phải)
+                    selected: "autoComplete_selected",
+                    element: (item, data) => {
+                        const v = data.value;
+                        item.innerHTML = `
+                            <span class="search-item-title">${highlightTitle(v.title)}${v.note ? `<span class="search-item-note">${escapeHtml(v.note)}</span>` : ''}</span>
+                            <span class="search-item-category">${escapeHtml(v.category)}</span>
+                        `;
+                    },
+                    highlight: false
+                },
+                events: {
+                    input: {
+                        selection: (event) => {
+                            const selection = event.detail.selection.value;
+                            document.querySelector(selector).value = selection.title;
+                            openSearchResult(selection);
+                        }
+                    }
+                }
+            };
         }
 
         function initAutoComplete() {
@@ -3497,87 +3640,8 @@
                 console.warn('Thư viện tìm kiếm chưa tải được, tạm tắt ô tìm kiếm.');
                 return;
             }
-            const config = {
-                selector: "#autoComplete",
-                placeHolder: "🔍 Tìm kiếm báo cáo, quy trình...",
-                data: {
-                    src: async () => getAllSearchableData(),
-                    cache: false, // luôn lấy dữ liệu mới nhất sau khi đồng bộ từ Google Sheet
-                    key: ["title"]
-                },
-                resultsList: {
-                    element: (list, data) => {
-                        const results = document.getElementById("autoComplete_list");
-                        if (data.results.length === 0) {
-                            results.innerHTML = `<div class="autoComplete_result"><span class="search-item-title" style="color: #94a3b8;">Không tìm thấy kết quả phù hợp</span></div>`;
-                        }
-                    },
-                    noResults: true,
-                    maxResults: 15,
-                    tabSelect: true
-                },
-                resultItem: {
-                    element: (item, data) => {
-                        item.innerHTML = `
-                            <span class="search-item-title">${escapeHtml(data.value.title)}</span>
-                            <span class="search-item-category">${escapeHtml(data.value.category)}</span>
-                        `;
-                    },
-                    highlight: true
-                },
-                events: {
-                    input: {
-                        selection: (event) => {
-                            const selection = event.detail.selection.value;
-                            document.getElementById("autoComplete").value = selection.title;
-                            openDocument(selection.link);
-                        }
-                    }
-                }
-            };
-
-            const autoCompleteHeader = new autoComplete(config);
-
-            const configFooter = {
-                selector: "#autoCompleteFooter",
-                placeHolder: "🔍 Tìm kiếm nhanh...",
-                data: {
-                    src: async () => getAllSearchableData(),
-                    cache: false, // luôn lấy dữ liệu mới nhất sau khi đồng bộ từ Google Sheet
-                    key: ["title"]
-                },
-                resultsList: {
-                    element: (list, data) => {
-                        const results = document.getElementById("autoCompleteFooter_list");
-                        if (data.results.length === 0 && results) {
-                            results.innerHTML = `<div class="autoComplete_result"><span class="search-item-title" style="color: #94a3b8;">Không tìm thấy kết quả phù hợp</span></div>`;
-                        }
-                    },
-                    noResults: true,
-                    maxResults: 10,
-                    tabSelect: true
-                },
-                resultItem: {
-                    element: (item, data) => {
-                        item.innerHTML = `
-                            <span class="search-item-title">${escapeHtml(data.value.title)}</span>
-                            <span class="search-item-category">${escapeHtml(data.value.category)}</span>
-                        `;
-                    },
-                    highlight: true
-                },
-                events: {
-                    input: {
-                        selection: (event) => {
-                            const selection = event.detail.selection.value;
-                            document.getElementById("autoCompleteFooter").value = selection.title;
-                            openDocument(selection.link);
-                        }
-                    }
-                }
-            };
-
-            const autoCompleteFooterInstance = new autoComplete(configFooter);
+            new autoComplete(buildSearchConfig("#autoComplete", "🔍 Tìm kiếm báo cáo, quy trình...", 15));
+            new autoComplete(buildSearchConfig("#autoCompleteFooter", "🔍 Tìm kiếm nhanh...", 10));
         }
 
         /* DỊCH NGÔN NGỮ */
